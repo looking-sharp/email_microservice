@@ -1,5 +1,5 @@
 #region Imports
-from flask import Flask, jsonify, redirect, url_for, render_template, request 
+from flask import Flask, jsonify, redirect, url_for, render_template, request
 from flask_cors import CORS
 from dotenv import load_dotenv
 import requests
@@ -13,6 +13,19 @@ from models import EmailLog, ScheduledEmail
 from email_sender import send_email
 from scheduler import start_scheduler
 #endregion
+
+# ------------------------
+#   CONSTANTS
+# ------------------------
+
+STATUS_SUCCESS = "success"
+STATUS_FAILED = "failed"
+MSG_EMAIL_SENT_SUCCESS = "Email sent successfully"
+MSG_TIMED_EMAIL_CREATED = "Timed email created successfully"
+MSG_SERVER_ERROR = "Server error"
+MSG_FAILED_TO_SCHEDULE_EMAIL = "Failed to schedule email"
+MSG_SCHEDULE_ID_NOT_FOUND = "Schedule ID not found"
+MSG_ERROR_SENDING_TEST_EMAIL = "Error sending test email"
 
 # ------------------------
 #   LOAD ENV AND SETUP
@@ -38,10 +51,10 @@ CORS(app, resources={
 def _normalize_recipients(raw: list[str]) -> list[str]:
     """ Returns a cleaned list of recipiants from an email request.
         (Trims spaces, makes lowercase, removes duplicated / empty)
-    
+
     Args:
-        raw (list[str]): Inputted list of emails 
-    
+        raw (list[str]): Inputted list of emails
+
     Returns:
         list[str]: the cleaned version of the raw list
     """
@@ -65,7 +78,7 @@ def _validate_lengths(subject_line: str, body: str) -> bool:
     Args:
         subject_line (str): subject line of the email
         body (str): body of the email
-    
+
     Returns:
         Boolean: If the subject line and body are smaller than max
         str: Error message for if it's too large
@@ -102,7 +115,7 @@ def send_email_endpoint():
             "body": "string",                   # body of email
             "is_html": boolean                  # if body is formatted as HTML
             }
-    
+
     Returns:
         JSON:
             {
@@ -124,9 +137,9 @@ def send_email_endpoint():
         # Normalize recipients
         recipients = _normalize_recipients(recipients_raw)
         if recipients is None:
-            return jsonify({"status": "failed", "message": "Invalid 'recipients'", "statusCode": 400}), 400
+            return jsonify({"status": STATUS_FAILED, "message": "Invalid 'recipients'", "statusCode": 400}), 400
         if not recipients:
-            return jsonify({"status": "failed", "message": "Empty 'recipients'", "statusCode": 400}), 400
+            return jsonify({"status": STATUS_FAILED, "message": "Empty 'recipients'", "statusCode": 400}), 400
 
         # Optional confirmation copy to owner
         confirm_to = os.getenv("CONFIRMATION_TO")
@@ -137,14 +150,14 @@ def send_email_endpoint():
 
         # Required fields
         if not subject_line:
-            return jsonify({"status": "failed", "message": "Missing 'subject_line'", "statusCode": 400}), 400
+            return jsonify({"status": STATUS_FAILED, "message": "Missing 'subject_line'", "statusCode": 400}), 400
         if not body:
-            return jsonify({"status": "failed", "message": "Missing 'body'", "statusCode": 400}), 400
+            return jsonify({"status": STATUS_FAILED, "message": "Missing 'body'", "statusCode": 400}), 400
 
         # Length guardrails
         ok, reason = _validate_lengths(subject_line, body)
         if not ok:
-            return jsonify({"status": "failed", "message": reason, "statusCode": 400}), 400
+            return jsonify({"status": STATUS_FAILED, "message": reason, "statusCode": 400}), 400
 
         # Send
         success, status_code, message = send_email(recipients, subject_line, body, is_html)
@@ -155,8 +168,8 @@ def send_email_endpoint():
 
         # Response
         payload = {
-            "status": "success" if success else "failed",
-            "message": "Email sent successfully" if success else message,
+            "status": STATUS_SUCCESS if success else STATUS_FAILED,
+            "message": MSG_EMAIL_SENT_SUCCESS if success else message,
             "details": {"recipients": recipients, "subject_line": subject_line} if success else None,
             "statusCode": 200 if success else status_code
         }
@@ -166,13 +179,13 @@ def send_email_endpoint():
 
     except Exception as e:
         print(f"[send-email] error: {e}")
-        return jsonify({"status": "failed", "message": "Server error", "statusCode": 500}), 500
+        return jsonify({"status": STATUS_FAILED, "message": MSG_SERVER_ERROR, "statusCode": 500}), 500
 
 
 @app.post("/send-timed-email")
 def send_timed_email_endpoint():
-    """ HTTP Request that takes in an JSON package and submits 
-        a request to send an email with the provided data at a 
+    """ HTTP Request that takes in an JSON package and submits
+        a request to send an email with the provided data at a
         later time and or date
 
     Args:
@@ -186,7 +199,7 @@ def send_timed_email_endpoint():
             "time_to_send": "string",           # formatted as "HH:MM" (24 hour UTC)
             "date_to_send": "string"            # formatted as "YYYY-MM-DD"
             }
-    
+
     Returns:
         JSON:
             {
@@ -216,28 +229,30 @@ def send_timed_email_endpoint():
 
         # Presence check
         if not all([recipients_raw, subject_line, body, time_to_send, date_to_send]):
-            return jsonify({"status": "failed", "message": "Missing required fields", "statusCode": 400}), 400
+            return jsonify({"status": STATUS_FAILED, "message": "Missing required fields", "statusCode": 400}), 400
 
         # Normalize recipients
         recipients = _normalize_recipients(recipients_raw)
         if recipients is None:
-            return jsonify({"status": "failed", "message": "Invalid 'recipients'", "statusCode": 400}), 400
+            return jsonify({"status": STATUS_FAILED, "message": "Invalid 'recipients'", "statusCode": 400}), 400
         if not recipients:
-            return jsonify({"status": "failed", "message": "Empty 'recipients'", "statusCode": 400}), 400
+            return jsonify({"status": STATUS_FAILED, "message": "Empty 'recipients'", "statusCode": 400}), 400
 
         # Length guardrails
         ok, reason = _validate_lengths(subject_line, body)
         if not ok:
-            return jsonify({"status": "failed", "message": reason, "statusCode": 400}), 400
+            return jsonify({"status": STATUS_FAILED, "message": reason, "statusCode": 400}), 400
 
         # Combine date+time → UTC aware
         try:
-            scheduled_dt = datetime.strptime(f"{date_to_send} {time_to_send}", "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+            scheduled_dt = datetime.strptime(f"{date_to_send} {time_to_send}", "%Y-%m-%d %H:%M").replace(
+                tzinfo=timezone.utc)
         except ValueError:
-            return jsonify({"status": "failed", "message": "Invalid date or time format", "statusCode": 400}), 400
+            return jsonify({"status": STATUS_FAILED, "message": "Invalid date or time format", "statusCode": 400}), 400
 
         if scheduled_dt <= datetime.now(timezone.utc):
-            return jsonify({"status": "failed", "message": "Scheduled time must be in the future", "statusCode": 400}), 400
+            return jsonify(
+                {"status": STATUS_FAILED, "message": "Scheduled time must be in the future", "statusCode": 400}), 400
 
         # Create id and persist
         schedule_id = uuid.uuid4().hex
@@ -263,14 +278,14 @@ def send_timed_email_endpoint():
                         </body></html>
                         """
                         c_success, c_code, c_msg = send_email([confirm_to], c_subject_line, c_body, is_html=True)
-                        
+
                         # Log
                         save_email_log(db, [confirm_to], c_subject_line, c_body, True, c_success, c_code)
                     except Exception as e:
                         print(f"[send-timed-email] Confirmation error: {e}")
         payload = {
-            "status": "success",
-            "message": "Timed email created successfully",
+            "status": STATUS_SUCCESS,
+            "message": MSG_TIMED_EMAIL_CREATED,
             "details": {
                 "schedule_id": schedule_id,
                 "recipients": recipients,
@@ -285,16 +300,16 @@ def send_timed_email_endpoint():
         return jsonify(payload), 201
     except Exception as e:
         print(f"[send-timed-email] error: {e}")
-        return jsonify({"status": "failed", "message": "Failed to schedule email", "statusCode": 500}), 500
+        return jsonify({"status": STATUS_FAILED, "message": MSG_FAILED_TO_SCHEDULE_EMAIL, "statusCode": 500}), 500
 
 
 @app.get("/check-scheduled-email/<schedule_id>")
 def check_scheduled_email(schedule_id: str):
     """Return the status of a scheduled email, or 404 if not found.
-    
+
     Args:
         schedule_id (string): the schedule id of the email
-    
+
     Returns:
         JSON:
             {
@@ -309,12 +324,12 @@ def check_scheduled_email(schedule_id: str):
     try:
         with get_db() as db:
             email = find_in_db(db, ScheduledEmail, schedule_id=schedule_id)
-            
+
         if not email:
-            return jsonify({"status": "failed", "message": "Schedule ID not found", "statusCode": 404}), 404
+            return jsonify({"status": STATUS_FAILED, "message": MSG_SCHEDULE_ID_NOT_FOUND, "statusCode": 404}), 404
 
         return jsonify({
-            "status": "success",
+            "status": STATUS_SUCCESS,
             "email_status": email.status,
             "scheduled_time": email.scheduled_time.isoformat(),
             "sent_at": email.sent_at.isoformat() if email.sent_at else None,
@@ -323,7 +338,7 @@ def check_scheduled_email(schedule_id: str):
 
     except Exception as e:
         print(f"[check-scheduled-email] error: {e}")
-        return jsonify({"status": "failed", "message": "Error checking email status", "statusCode": 500}), 500
+        return jsonify({"status": STATUS_FAILED, "message": "Error checking email status", "statusCode": 500}), 500
 
 """
 @app.route("/unsubscribe")
@@ -354,7 +369,7 @@ def friendly_datetime(value, format="%B %d, %Y at %I:%M %p"):
         format (str): The format options for the returned dateTime string.
 
     Returns:
-        str: The formatted dateTime string 
+        str: The formatted dateTime string
     """
     if not value:
         return "NULL"
@@ -366,7 +381,7 @@ def friendly_datetime(value, format="%B %d, %Y at %I:%M %p"):
 @app.route("/")
 def index():
     """ Routes the user to the main UI page once opened
-    
+
     Returns:
         rendering of templates/index.html
     """
@@ -376,22 +391,22 @@ def index():
 def renderDebugMode():
     """ Routes the user to the admin pannel if the admin code
         From the "/" route matches the ADMIN_CODE env variable
-    
+
     Returns:
         if the admin code is correct:
            redirect to the /admin route
         if the admin code is incoreect:
-            rendering of templates/index.html 
+            rendering of templates/index.html
     """
     client_ip = request.remote_addr;
     print(client_ip)
-    if(request.form.get("AdminCode") == adminCode):
-        return redirect(url_for("adminPannel", access_code = adminCode));
+    if (request.form.get("AdminCode") == adminCode):
+        return redirect(url_for("adminPannel", access_code=adminCode));
     return render_template("index.html")
 
 @app.route("/admin/<access_code>")
 def adminPannel(access_code):
-    """ Routes the user to the admin pannel via 
+    """ Routes the user to the admin pannel via
         /admin/<access_code>?view=<view_name>
 
     Args:
@@ -399,7 +414,7 @@ def adminPannel(access_code):
         view_name (string): the name of the view you want to enter
                             in the admin pannel
             Options: ["emails", "timed_emails", "test_email"]
-    
+
     Returns:
         if all arguments are correct / provided:
             rendering of the appropiate view from templates/admin-<view_name>View.html
@@ -408,7 +423,7 @@ def adminPannel(access_code):
     """
     if access_code != adminCode:
         return redirect(url_for("index"))
-    
+
     view = request.args.get("view")
     if view is None:
         # Redirect to same route with view="emails"
@@ -427,9 +442,9 @@ def adminPannel(access_code):
 
 @app.route("/send-test-email", methods=["POST"])
 def sendTestEmail():
-    """ HTTP Request that takes in an HTML form and creates a 
+    """ HTTP Request that takes in an HTML form and creates a
         test email based on the info in it
-    
+
     Args:
         form.recipiant (Input[type="text"]): the email of the recipiant for the test email
         form.subject_line ((Input[type="text"])): subject line of email
@@ -438,8 +453,8 @@ def sendTestEmail():
         form.time_to_send (Input[type="time"]): The time to send (must be USC timezone)
         form.date_to_send (Input[type="date]): The date to send
 
-    Returns: 
-        JSON: The response from the "/send-email" or "/send-timed-email" 
+    Returns:
+        JSON: The response from the "/send-email" or "/send-timed-email"
         requests depending on if form.is_timed is provided.
     """
     print(request.method)
@@ -481,9 +496,8 @@ def sendTestEmail():
         except ValueError:
             return response.text, response.status_code
     except Exception as e:
-        return jsonify({"status": "failed", "message": "Error sending test email", "statusCode": 500}), 500
-    
-    
+        return jsonify({"status": STATUS_FAILED, "message": MSG_ERROR_SENDING_TEST_EMAIL, "statusCode": 500}), 500
+
 
 if __name__ == "__main__":
     # Init DB and start background scheduler only when running the app directly

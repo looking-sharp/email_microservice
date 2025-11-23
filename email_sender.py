@@ -17,12 +17,13 @@ SMTP_PASS = os.getenv("SMTP_PASS")
 SMTP_SERVER = os.getenv("SMTP_SERVER", "smtp.gmail.com")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
 
+EMAIL_SENT_SUCCESS = "Email sent successfully"
 # ------------------------
 #   SEND EMAIL
 # ------------------------
 
 def send_email(recipients: list[str], subject: str, body: str, is_html: bool = False) -> tuple[bool, int, str]:
-    """ Uses the SMTP information saved in the .env file to 
+    """ Uses the SMTP information saved in the .env file to
         send an email using smtplib
 
     Args:
@@ -30,7 +31,7 @@ def send_email(recipients: list[str], subject: str, body: str, is_html: bool = F
         subject (str): the subject line for the email
         body (str): the body of the email
         is_html (bool): if the body is formatted in HTML
-    
+
     Returns:
         bool: If email was sucessfully sent
         int: Status code for the email
@@ -45,7 +46,8 @@ def send_email(recipients: list[str], subject: str, body: str, is_html: bool = F
         if is_html:
             msg.add_alternative(body, subtype="html")
         else:
-            msg.add_alternative(f"<html><body><pre style='white-space: pre-wrap'>{body}</pre></body></html>", subtype="html")
+            msg.add_alternative(f"<html><body><pre style='white-space: pre-wrap'>{body}</pre></body></html>",
+                                subtype="html")
 
         with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as server:
             server.ehlo()
@@ -53,7 +55,7 @@ def send_email(recipients: list[str], subject: str, body: str, is_html: bool = F
             server.login(EMAIL, SMTP_PASS)
             server.send_message(msg)
 
-        return True, 200, "Email sent successfully"
+        return True, 200, EMAIL_SENT_SUCCESS
 
     except smtplib.SMTPAuthenticationError as e:
         return False, 401, f"SMTP auth failed: {e}"
