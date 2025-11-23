@@ -86,7 +86,7 @@ def send_scheduled(to_email: str, minutes_from_now: int):
 def ping() -> bool:
     """Check if the microservice is running via GET /ping."""
     try:
-        r = requests.get(f"{BASE_URL}/ping", timeout=5)
+        r = requests.get(f"{BASE_URL}/health", timeout=5)
         ok = (r.status_code == 200)
         print(f"[ping] {r.status_code} {r.text}")
         return ok
